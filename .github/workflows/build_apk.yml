@@ -1,0 +1,25 @@
+name: Build Universal AI Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  export-android:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup export templates
+        run: |
+          mkdir -v -p ~/.local/share/godot/export_templates
+          mv /root/.local/share/godot/export_templates/* ~/.local/share/godot/export_templates/ || true
+      - run: mkdir -p build
+      - run: godot --headless --verbose --export-debug "Android" build/Universal_AI.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Universal_AI_APK
+          path: build/Universal_AI.apk
+          retention-days: 14
