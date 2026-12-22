@@ -5,48 +5,6 @@ on:
   push:
     branches: [main, master]
 
-jobs:
-  export-android:
-    runs-on: ubuntu-latest
-    container:
-      image: barichello/godot-ci:4.3
-    steps:
-      - uses: actions/checkout@v4
-      - name: Setup export templates & Android keystore
-        run: |
-          mkdir -v -p ~/.local/share/godot/export_templates
-          mv /root/.local/share/godot/export_templates/* ~/.local/share/godot/export_templates/ || true
-          
-          mkdir -p ~/.config/godot
-          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999
-          
-          JAVA_DIR=$(dirname $(dirname $(readlink -f $(which javac))))
-          ANDROID_DIR=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/lib/android-sdk}}
-          
-          cat <<EOF > ~/.config/godot/editor_settings-4.3.tres
-          [gd_resource type="EditorSettings" format=3]
-
-          [resource]
-          export/android/java_sdk_path = "$JAVA_DIR"
-          export/android/android_sdk_path = "$ANDROID_DIR"
-          export/android/debug_keystore = "$(pwd)/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
-          EOF
-      - run: mkdir -p build
-      - run: godot --headless --verbose --export-debug "Android" build/Universal_AI.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Universal_AI_APK
-          path: build/Universal_AI.apk
-          retention-days: 14
-          name: Build Universal AI Android APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [main, master]
-
 permissions:
   contents: write
 
@@ -57,6 +15,7 @@ jobs:
       image: barichello/godot-ci:4.3
     steps:
       - uses: actions/checkout@v4
+
       - name: Setup export templates & Android keystore
         run: |
           mkdir -v -p ~/.local/share/godot/export_templates
@@ -78,12 +37,22 @@ jobs:
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF
-      - run: mkdir -p build
-      - run: godot --headless --verbose --export-debug "Android" build/Universal_AI.apk
+
+      - name: Export APK
+        run: |
+          mkdir -p build
+          godot --headless --verbose --export-debug "Android" build/Universal_AI.apk
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Universal_AI_APK
+          path: build/Universal_AI.apk
+          retention-days: 14
+
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Universal AI v1.0.${{ github.run_number }}
           files: build/Universal_AI.apk
-
