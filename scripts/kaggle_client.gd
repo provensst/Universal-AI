@@ -6,6 +6,8 @@ signal task_completed(result: Dictionary, image_bytes: PackedByteArray)
 signal task_consent_required(result: Dictionary)
 signal task_failed(error_message: String)
 signal models_updated(payload: Dictionary)
+signal power_updated(payload: Dictionary)
+signal beacon_url_found(url: String)
 
 var mode: String = "demo"
 var live_url: String = ""
@@ -14,6 +16,9 @@ var _http_post: HTTPRequest
 var _http_get: HTTPRequest
 var _http_models_post: HTTPRequest
 var _http_models_get: HTTPRequest
+var _http_power_post: HTTPRequest
+var _http_power_get: HTTPRequest
+var _http_beacon: HTTPRequest
 var _timer: Timer
 var _is_busy: bool = false
 var _demo_step: int = 0
@@ -25,14 +30,20 @@ func _ready() -> void:
 	_http_get = HTTPRequest.new()
 	_http_models_post = HTTPRequest.new()
 	_http_models_get = HTTPRequest.new()
+	_http_power_post = HTTPRequest.new()
+	_http_power_get = HTTPRequest.new()
+	_http_beacon = HTTPRequest.new()
 	_timer = Timer.new()
 	_timer.one_shot = true
-	for n in [_http_post, _http_get, _http_models_post, _http_models_get, _timer]:
+	for n in [_http_post, _http_get, _http_models_post, _http_models_get, _http_power_post, _http_power_get, _http_beacon, _timer]:
 		add_child(n)
 	_http_post.request_completed.connect(_on_ask_post)
 	_http_get.request_completed.connect(_on_ask_get)
 	_http_models_post.request_completed.connect(_on_models_post)
 	_http_models_get.request_completed.connect(_on_models_get)
+	_http_power_post.request_completed.connect(_on_power_post)
+	_http_power_get.request_completed.connect(_on_power_get)
+	_http_beacon.request_completed.connect(_on_beacon_get)
 	_timer.timeout.connect(_advance_demo)
 
 
@@ -61,7 +72,7 @@ func submit_task(task_cfg: Dictionary) -> void:
 	if mode == "demo":
 		_demo_step = 0
 		progress_changed.emit(20, "Демо: отправляю запрос... 20%")
-		_timer.wait_time = 0.5
+		_timer.wait_time = 0.45
 		_timer.start()
 		return
 	if live_url.is_empty():
@@ -70,7 +81,12 @@ func submit_task(task_cfg: Dictionary) -> void:
 		return
 	progress_changed.emit(25, "Отправляю запрос на сервер... 25%")
 	var payload := {"data": [JSON.stringify(_current_task)]}
-	var err := _http_post.request(live_url + "/gradio_api/call/ask", PackedStringArray(["Content-Type: application/json"]), HTTPClient.METHOD_POST, JSON.stringify(payload))
+	var err := _http_post.request(
+		live_url + "/gradio_api/call/ask",
+		PackedStringArray(["Content-Type: application/json"]),
+		HTTPClient.METHOD_POST,
+		JSON.stringify(payload)
+	)
 	if err != OK:
 		_is_busy = false
 		task_failed.emit("Ошибка соединения с Live URL (код %d)." % err)
@@ -93,7 +109,12 @@ func request_models_action(req: Dictionary) -> void:
 		models_updated.emit({"ok": false, "message": "Сначала вставьте Live URL в ⚙ Настройках.", "cached_models": [], "selectable_models": []})
 		return
 	var payload := {"data": [JSON.stringify(req)]}
-	_http_models_post.request(live_url + "/gradio_api/call/models", PackedStringArray(["Content-Type: application/json"]), HTTPClient.METHOD_POST, JSON.stringify(payload))
+	_http_models_post.request(
+		live_url + "/gradio_api/call/models",
+		PackedStringArray(["Content-Type: application/json"]),
+		HTTPClient.METHOD_POST,
+		JSON.stringify(payload)
+	)
 
 
 func _extract_sse_first_string(sse_text: String) -> String:
@@ -121,8 +142,12 @@ func _on_ask_post(result_code: int, response_code: int, _headers: PackedStringAr
 		_is_busy = false
 		task_failed.emit("Сервер не вернул event_id.")
 		return
-	progress_changed.emit(60, "Думаю... 60% (скачивание/выполнение на GPU)")
-	_http_get.request(live_url + "/gradio_api/call/ask/" + event_id, PackedStringArray(["Accept: text/event-stream"]), HTTPClient.METHOD_GET)
+	progress_changed.emit(60, "Думаю... 60% (GPU / контекст чата)")
+	_http_get.request(
+		live_url + "/gradio_api/call/ask/" + event_id,
+		PackedStringArray(["Accept: text/event-stream"]),
+		HTTPClient.METHOD_GET
+	)
 
 
 func _on_ask_get(result_code: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
@@ -155,7 +180,11 @@ func _on_models_post(result_code: int, response_code: int, _headers: PackedStrin
 	if event_id.is_empty():
 		models_updated.emit({"ok": false, "message": "Нет event_id от /models.", "cached_models": [], "selectable_models": []})
 		return
-	_http_models_get.request(live_url + "/gradio_api/call/models/" + event_id, PackedStringArray(["Accept: text/event-stream"]), HTTPClient.METHOD_GET)
+	_http_models_get.request(
+		live_url + "/gradio_api/call/models/" + event_id,
+		PackedStringArray(["Accept: text/event-stream"]),
+		HTTPClient.METHOD_GET
+	)
 
 
 func _on_models_get(result_code: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
@@ -169,26 +198,90 @@ func _on_models_get(result_code: int, response_code: int, _headers: PackedString
 		models_updated.emit({"ok": false, "message": "Неверный JSON от /models.", "cached_models": [], "selectable_models": []})
 
 
+func send_power_action(action: String) -> void:
+	if mode == "demo":
+		power_updated.emit({"ok": true, "status": "shutting_down" if action == "shutdown" else "alive", "message": "Демо-режим: команда %s выполнена." % action})
+		return
+	if live_url.is_empty():
+		return
+	var payload := {"data": [JSON.stringify({"action": action})]}
+	_http_power_post.request(
+		live_url + "/gradio_api/call/power",
+		PackedStringArray(["Content-Type: application/json"]),
+		HTTPClient.METHOD_POST,
+		JSON.stringify(payload)
+	)
+
+
+func fetch_beacon_url(topic: String) -> void:
+	var t := topic.strip_edges()
+	if t.is_empty():
+		return
+	_http_beacon.request("https://ntfy.sh/" + t + "/json?poll=1&since=30m", PackedStringArray(), HTTPClient.METHOD_GET)
+
+
+func _on_power_post(result_code: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result_code != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
+		power_updated.emit({"ok": false, "status": "offline", "message": "Сервер не отвечает (HTTP %d)." % response_code})
+		return
+	var data = JSON.parse_string(body.get_string_from_utf8())
+	var event_id := str(data.get("event_id", "")) if typeof(data) == TYPE_DICTIONARY else ""
+	if event_id.is_empty():
+		return
+	_http_power_get.request(live_url + "/gradio_api/call/power/" + event_id, PackedStringArray(["Accept: text/event-stream"]), HTTPClient.METHOD_GET)
+
+
+func _on_power_get(result_code: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result_code != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		power_updated.emit({"ok": false, "status": "offline", "message": "Нет ответа от /power."})
+		return
+	var res = JSON.parse_string(_extract_sse_first_string(body.get_string_from_utf8()))
+	if typeof(res) == TYPE_DICTIONARY:
+		power_updated.emit(res)
+
+
+func _on_beacon_get(result_code: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result_code != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		return
+	var text := body.get_string_from_utf8()
+	var latest_url := ""
+	for line in text.split("
+"):
+		var l := line.strip_edges()
+		if l.is_empty():
+			continue
+		var obj = JSON.parse_string(l)
+		if typeof(obj) == TYPE_DICTIONARY and str(obj.get("event", "")) == "message":
+			var msg := str(obj.get("message", "")).strip_edges()
+			if msg.begins_with("https://") and msg.contains("gradio.live"):
+				latest_url = msg
+	if not latest_url.is_empty():
+		beacon_url_found.emit(latest_url)
+
+
 func _advance_demo() -> void:
 	_demo_step += 1
 	if _demo_step == 1:
 		progress_changed.emit(65, "Думаю... 65%")
-		_timer.wait_time = 0.5
+		_timer.wait_time = 0.45
 		_timer.start()
 		return
 	_is_busy = false
 	progress_changed.emit(100, "Готово! 100%")
-	var q := str(_current_task.get("query", "")).to_lower()
-	var want_img := q.contains("нарис") or q.contains("картинк") or q.contains("изображен") or q.contains("фото")
+	var q := str(_current_task.get("query", ""))
+	var ql := q.to_lower()
+	var hist: Array = _current_task.get("history", [])
+	var want_img := ql.contains("нарис") or ql.contains("картинк") or ql.contains("изображен") or ql.contains("фото")
 	var img_bytes := PackedByteArray()
 	if want_img:
 		var img := Image.create(640, 360, false, Image.FORMAT_RGB8)
 		for y in range(360):
 			for x in range(640):
-				img.set_pixel(x, y, Color(0.15 + 0.4 * float(y) / 360.0, 0.25, 0.55))
+				img.set_pixel(x, y, Color(0.12 + 0.35 * float(y) / 360.0, 0.22, 0.58))
 		img_bytes = img.save_png_to_buffer()
 	task_completed.emit({
 		"status": "completed",
 		"model_used": "stabilityai/sdxl-turbo" if want_img else "Qwen/Qwen2.5-7B-Instruct",
-		"answer": "Демо-ответ готов! Запрос: «%s»" % _current_task.get("query", ""),
+		"answer": "Демо-ответ готов! Запрос: «%s» (в памяти контекста: %d сообщ.)" % [q, hist.size()],
+		"attachments": [{"filename": "demo_image.png", "kind": "image", "size_bytes": img_bytes.size(), "data_base64": Marshalls.raw_to_base64(img_bytes)}] if img_bytes.size() > 0 else [],
 	}, img_bytes)
