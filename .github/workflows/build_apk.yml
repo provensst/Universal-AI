@@ -16,10 +16,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup export templates
+      - name: Setup Godot export templates, Java SDK & Android debug keystore
         run: |
-          mkdir -v -p ~/.local/share/godot/export_templates
-          mv /root/.local/share/godot/export_templates/* ~/.local/share/godot/export_templates/ || true
+          mkdir -v -p "$HOME/.local/share/godot/export_templates" "$HOME/.config/godot" "$HOME/.android"
+          cp -r /root/.local/share/godot/export_templates/* "$HOME/.local/share/godot/export_templates/" 2>/dev/null || true
+          cp -r /root/.config/godot/* "$HOME/.config/godot/" 2>/dev/null || true
+          cp -r /root/.android/* "$HOME/.android/" 2>/dev/null || true
+
+          if [ -z "${JAVA_HOME:-}" ]; then
+            JAVA_SDK="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          else
+            JAVA_SDK="$JAVA_HOME"
+          fi
+          ANDROID_SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/lib/android-sdk}}"
+          DEBUG_KEYSTORE="$HOME/.android/debug.keystore"
+
+          if [ ! -f "$DEBUG_KEYSTORE" ]; then
+            keytool -genkeypair -v -keystore "$DEBUG_KEYSTORE" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          SETTINGS="$HOME/.config/godot/editor_settings-4.3.tres"
+          echo "JAVA_SDK=$JAVA_SDK"
+          echo "ANDROID_SDK=$ANDROID_SDK"
+          echo "DEBUG_KEYSTORE=$DEBUG_KEYSTORE"
+
+          {
+            echo '[gd_resource type="EditorSettings" format=3]'
+            echo ''
+            echo '[resource]'
+            echo 'export/android/java_sdk_path = "'"$JAVA_SDK"'"'
+            echo 'export/android/android_sdk_path = "'"$ANDROID_SDK"'"'
+            echo 'export/android/debug_keystore = "'"$DEBUG_KEYSTORE"'"'
+            echo 'export/android/debug_keystore_user = "androiddebugkey"'
+            echo 'export/android/debug_keystore_pass = "android"'
+          } > "$SETTINGS"
 
       - name: Read app version from export_presets.cfg
         id: ver
