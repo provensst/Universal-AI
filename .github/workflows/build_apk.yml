@@ -16,34 +16,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup export templates & Android keystore
+      - name: Setup export templates
         run: |
           mkdir -v -p ~/.local/share/godot/export_templates
           mv /root/.local/share/godot/export_templates/* ~/.local/share/godot/export_templates/ || true
-          
-          mkdir -p ~/.config/godot
-          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999
-          
-          JAVA_DIR=$(dirname $(dirname $(readlink -f $(which javac))))
-          ANDROID_DIR=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/lib/android-sdk}}
-          
-          cat <<EOF > ~/.config/godot/editor_settings-4.3.tres
-          [gd_resource type="EditorSettings" format=3]
 
-          [resource]
-          export/android/java_sdk_path = "$JAVA_DIR"
-          export/android/android_sdk_path = "$ANDROID_DIR"
-          export/android/debug_keystore = "$(pwd)/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
-          EOF
-
-      - name: Export APK
+      - name: Read app version from export_presets.cfg
+        id: ver
         run: |
-          mkdir -p build
-          godot --headless --verbose --export-debug "Android" build/Universal_AI.apk
+          VER=$(grep -m1 '^version/name=' export_presets.cfg | cut -d'"' -f2)
+          if [ -z "$VER" ]; then VER="1.5.0"; fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Building Universal AI v$VER"
 
-      - name: Upload Artifact
+      - run: mkdir -p build
+
+      - run: godot --headless --verbose --export-debug "Android" build/Universal_AI.apk
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Universal_AI_APK
@@ -53,6 +43,7 @@ jobs:
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Universal AI v1.0.${{ github.run_number }}
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Universal AI v${{ steps.ver.outputs.version }}
           files: build/Universal_AI.apk
+          generate_release_notes: true
